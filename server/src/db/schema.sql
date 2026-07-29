@@ -100,6 +100,80 @@ CREATE TABLE recurring_transactions (
 );
 
 -- ============================================
+-- Family Finance Tables
+-- ============================================
+
+-- Family group
+CREATE TABLE IF NOT EXISTS families (
+  id          SERIAL PRIMARY KEY,
+  name        VARCHAR(100) NOT NULL,
+  created_by  INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  created_at  TIMESTAMP DEFAULT NOW()
+);
+
+-- Family members
+CREATE TABLE IF NOT EXISTS family_members (
+  id          SERIAL PRIMARY KEY,
+  family_id   INTEGER REFERENCES families(id) ON DELETE CASCADE,
+  user_id     INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  role        VARCHAR(20) DEFAULT 'member' CHECK (role IN ('admin', 'member')),
+  status      VARCHAR(20) DEFAULT 'active' CHECK (status IN ('pending', 'active')),
+  joined_at   TIMESTAMP DEFAULT NOW(),
+  UNIQUE(family_id, user_id)
+);
+
+-- Email invitations
+CREATE TABLE IF NOT EXISTS family_invitations (
+  id          SERIAL PRIMARY KEY,
+  family_id   INTEGER REFERENCES families(id) ON DELETE CASCADE,
+  invited_by  INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  email       VARCHAR(150) NOT NULL,
+  token       VARCHAR(255) UNIQUE NOT NULL,
+  status      VARCHAR(20) DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'expired')),
+  expires_at  TIMESTAMP NOT NULL,
+  created_at  TIMESTAMP DEFAULT NOW()
+);
+
+-- Shared family budgets
+CREATE TABLE IF NOT EXISTS family_budgets (
+  id          SERIAL PRIMARY KEY,
+  family_id   INTEGER REFERENCES families(id) ON DELETE CASCADE,
+  name        VARCHAR(100) NOT NULL,
+  amount      NUMERIC(12,2) NOT NULL,
+  month       INTEGER CHECK (month BETWEEN 1 AND 12),
+  year        INTEGER NOT NULL,
+  color       VARCHAR(20) DEFAULT '#4CAF50',
+  created_at  TIMESTAMP DEFAULT NOW(),
+  UNIQUE(family_id, name, month, year)
+);
+
+-- Shared family transactions
+CREATE TABLE IF NOT EXISTS family_transactions (
+  id            SERIAL PRIMARY KEY,
+  family_id     INTEGER REFERENCES families(id) ON DELETE CASCADE,
+  budget_id     INTEGER REFERENCES family_budgets(id) ON DELETE SET NULL,
+  added_by      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  title         VARCHAR(200) NOT NULL,
+  amount        NUMERIC(12,2) NOT NULL,
+  type          VARCHAR(10) CHECK (type IN ('income','expense')) NOT NULL,
+  date          DATE NOT NULL,
+  note          TEXT,
+  created_at    TIMESTAMP DEFAULT NOW()
+);
+
+-- Allowances (pocket money)
+CREATE TABLE IF NOT EXISTS family_allowances (
+  id          SERIAL PRIMARY KEY,
+  family_id   INTEGER REFERENCES families(id) ON DELETE CASCADE,
+  user_id     INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  amount      NUMERIC(12,2) NOT NULL,
+  month       INTEGER CHECK (month BETWEEN 1 AND 12),
+  year        INTEGER NOT NULL,
+  created_at  TIMESTAMP DEFAULT NOW(),
+  UNIQUE(family_id, user_id, month, year)
+);
+
+-- ============================================
 -- Default categories (inserted for every new user via trigger)
 -- ============================================
 CREATE OR REPLACE FUNCTION create_default_categories()
