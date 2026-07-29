@@ -1,15 +1,15 @@
 import { useState } from 'react'
 import Layout from '../components/Layout'
 import { importCSV } from '../api/transactions'
-import { Upload, FileText, CheckCircle, AlertCircle, X } from 'lucide-react'
+import { Upload, FileText, CheckCircle, AlertCircle, AlertTriangle, X } from 'lucide-react'
 import { useToast } from '../context/ToastContext'
 
 export default function Import() {
-  const [file,      setFile]      = useState(null)
-  const [dragging,  setDragging]  = useState(false)
-  const [loading,   setLoading]   = useState(false)
-  const [result,    setResult]    = useState(null)
-  const [error,     setError]     = useState('')
+  const [file,     setFile]     = useState(null)
+  const [dragging, setDragging] = useState(false)
+  const [loading,  setLoading]  = useState(false)
+  const [result,   setResult]   = useState(null)
+  const [error,    setError]    = useState('')
   const toast = useToast()
 
   const handleFile = (f) => {
@@ -36,10 +36,14 @@ export default function Import() {
     try {
       const res = await importCSV(file)
       setResult(res.data)
-      toast.success(`${res.data.inserted} transactions imported successfully!`)   
+      if (res.data.anomalies > 0) {
+        toast.warning(`${res.data.anomalies} unusual transaction(s) detected! Check Insights.`)
+      } else {
+        toast.success(`${res.data.inserted} transactions imported successfully!`)
+      }
       setFile(null)
     } catch (err) {
-        toast.error(err.response?.data?.error || 'Import failed')
+      toast.error(err.response?.data?.error || 'Import failed')
     } finally {
       setLoading(false)
     }
@@ -57,14 +61,30 @@ export default function Import() {
 
         {/* Success result */}
         {result && (
-          <div className="bg-green-50 border border-green-200 rounded-xl p-5 mb-6 flex items-start gap-3">
-            <CheckCircle className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="text-green-800 font-medium">{result.message}</p>
-              <p className="text-green-600 text-sm mt-1">
-                {result.inserted} of {result.total} rows imported successfully
-              </p>
+          <div className="space-y-3 mb-6">
+            <div className="bg-green-50 border border-green-200 rounded-xl p-5 flex items-start gap-3">
+              <CheckCircle className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="text-green-800 font-medium">{result.message}</p>
+                <p className="text-green-600 text-sm mt-1">
+                  {result.inserted} of {result.total} rows imported successfully
+                </p>
+              </div>
             </div>
+
+            {/* Anomaly warning */}
+            {result.anomalies > 0 && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-amber-800 font-medium">Unusual spending detected!</p>
+                  <p className="text-amber-600 text-sm mt-0.5">{result.anomalyMessage}</p>
+                  <a href="/insights" className="text-amber-700 text-sm font-medium underline mt-1 inline-block">
+                    View Anomalies →
+                  </a>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
