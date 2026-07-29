@@ -1,0 +1,18 @@
+import API from './config'
+
+export const getMyFamily             = ()       => API.get('/api/family')
+export const createFamily            = (data)   => API.post('/api/family', data)
+export const inviteMember            = (data)   => API.post('/api/family/invite', data)
+export const acceptInvite            = (token)  => API.post(`/api/family/accept/${token}`)
+export const leaveFamily             = ()       => API.delete('/api/family/leave')
+export const removeMember            = (userId) => API.delete(`/api/family/members/${userId}`)
+export const transferAdmin           = (userId) => API.put(`/api/family/members/${userId}/admin`)
+export const cancelInvitation        = (id)     => API.delete(`/api/family/invitations/${id}`)
+export const getFamilyBudgets        = (month, year) => API.get('/api/family/budgets', { params: { month, year } })
+export const createFamilyBudget      = (data)   => API.post('/api/family/budgets', data)
+export const deleteFamilyBudget      = (id)     => API.delete(`/api/family/budgets/${id}`)
+export const getFamilyTransactions   = (month, year) => API.get('/api/family/transactions', { params: { month, year } })
+export const createFamilyTransaction = (data)   => API.post('/api/family/transactions', data)
+export const deleteFamilyTransaction = (id)     => API.delete(`/api/family/transactions/${id}`)
+export const getAllowances            = (month, year) => API.get('/api/family/allowances', { params: { month, year } })
+export const setAllowance            = (data)   => API.post('/api/family/allowances', data)

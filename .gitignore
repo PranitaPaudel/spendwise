@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Environment variables — NEVER commit these
+.env
+.env.local
+.env.production
+
+# Build output
+dist/
+build/
+
+# Uploaded files
+uploads/
+
+# Mac system files
+.DS_Store
+.AppleDouble
+
+# Logs
+*.log
+npm-debug.log*
+
+# VS Code
+.vscode/
