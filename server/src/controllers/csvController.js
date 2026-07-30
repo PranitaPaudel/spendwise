@@ -7,11 +7,11 @@ const { sendAnomalyAlert,
         sendBudgetAlert }     = require('../services/emailService')
 
 // Reuse the same anomaly + budget check logic from transactionController
-const runAnomalyCheck = async (txn, userId) => {
+const runAnomalyCheck = async (txn, userId, budgetAlertedCats = new Set()) => {
   try {
     if (txn.type !== 'expense' || !txn.category_id) return
 
-    // Get historical amounts for this category
+    // Anomaly detection
     const histResult = await pool.query(`
       SELECT amount_in_npr FROM transactions
       WHERE user_id = $1
@@ -23,78 +23,70 @@ const runAnomalyCheck = async (txn, userId) => {
     `, [userId, txn.category_id, txn.id])
 
     const historicalAmounts = histResult.rows.map(r => parseFloat(r.amount_in_npr))
-
-    console.log(`Anomaly check for CSV txn "${txn.title}" — history: ${historicalAmounts.length} records, amount: ${txn.amount_in_npr}`)
-
     const anomaly = detectAnomaly(parseFloat(txn.amount_in_npr), historicalAmounts)
 
-    console.log('Anomaly result:', anomaly)
-
     if (anomaly.isAnomaly) {
-      console.log('ANOMALY DETECTED in CSV import:', txn.title)
-
-      // Get category name
       const catResult = await pool.query(
         'SELECT name FROM categories WHERE id = $1', [txn.category_id]
       )
       const categoryName = catResult.rows[0]?.name || 'Unknown'
 
-      // Save to anomaly_logs
       await pool.query(`
         INSERT INTO anomaly_logs (user_id, transaction_id, category_id, z_score, message)
         VALUES ($1, $2, $3, $4, $5)
       `, [userId, txn.id, txn.category_id, anomaly.zScore, anomaly.message])
 
-      // Send email alert
       const userResult = await pool.query(
         'SELECT name, email FROM users WHERE id = $1', [userId]
       )
       const user = userResult.rows[0]
       if (user) {
         sendAnomalyAlert(
-          user.email,
-          user.name,
+          user.email, user.name,
           { ...txn, category_name: categoryName },
           anomaly
         )
       }
     }
 
-    // Check budget exceeded
-    const now        = new Date()
-    const budgResult = await pool.query(`
-      SELECT b.amount,
-             SUM(t.amount_in_npr) AS spent
-      FROM budgets b
-      LEFT JOIN transactions t
-        ON  t.user_id     = b.user_id
-        AND t.category_id = b.category_id
-        AND t.type        = 'expense'
-        AND EXTRACT(MONTH FROM t.date) = b.month
-        AND EXTRACT(YEAR  FROM t.date) = b.year
-      WHERE b.user_id     = $1
-        AND b.category_id = $2
-        AND b.month       = $3
-        AND b.year        = $4
-      GROUP BY b.amount
-    `, [userId, txn.category_id, now.getMonth() + 1, now.getFullYear()])
+    // Budget check — only send email ONCE per category per import
+    if (!budgetAlertedCats.has(txn.category_id)) {
+      const now        = new Date()
+      const budgResult = await pool.query(`
+        SELECT b.amount,
+               SUM(t.amount_in_npr) AS spent
+        FROM budgets b
+        LEFT JOIN transactions t
+          ON  t.user_id     = b.user_id
+          AND t.category_id = b.category_id
+          AND t.type        = 'expense'
+          AND EXTRACT(MONTH FROM t.date) = b.month
+          AND EXTRACT(YEAR  FROM t.date) = b.year
+        WHERE b.user_id     = $1
+          AND b.category_id = $2
+          AND b.month       = $3
+          AND b.year        = $4
+        GROUP BY b.amount
+      `, [userId, txn.category_id, now.getMonth() + 1, now.getFullYear()])
 
-    if (budgResult.rows.length > 0) {
-      const { amount: budgetAmount, spent } = budgResult.rows[0]
-      if (parseFloat(spent) > parseFloat(budgetAmount)) {
-        const userResult = await pool.query(
-          'SELECT name, email FROM users WHERE id = $1', [userId]
-        )
-        const catResult = await pool.query(
-          'SELECT name FROM categories WHERE id = $1', [txn.category_id]
-        )
-        const user = userResult.rows[0]
-        const cat  = catResult.rows[0]
-        if (user && cat) {
-          sendBudgetAlert(
-            user.email, user.name, cat.name,
-            parseFloat(spent), parseFloat(budgetAmount)
+      if (budgResult.rows.length > 0) {
+        const { amount: budgetAmount, spent } = budgResult.rows[0]
+        if (parseFloat(spent) > parseFloat(budgetAmount)) {
+          const userResult = await pool.query(
+            'SELECT name, email FROM users WHERE id = $1', [userId]
           )
+          const catResult = await pool.query(
+            'SELECT name FROM categories WHERE id = $1', [txn.category_id]
+          )
+          const user = userResult.rows[0]
+          const cat  = catResult.rows[0]
+          if (user && cat) {
+            sendBudgetAlert(
+              user.email, user.name, cat.name,
+              parseFloat(spent), parseFloat(budgetAmount)
+            )
+            budgetAlertedCats.add(txn.category_id) // ← mark as alerted
+          }
         }
       }
     }
@@ -116,7 +108,6 @@ const importCSV = async (req, res) => {
       return res.status(400).json({ error: 'No valid transactions found in CSV' })
     }
 
-    // Get user categories for matching
     const catResult = await pool.query(
       'SELECT id, name FROM categories WHERE user_id = $1', [req.userId]
     )
@@ -131,10 +122,10 @@ const importCSV = async (req, res) => {
         : categories.find(c => c.name === 'Other Expense')?.id || null
     }
 
-    // Insert transactions one by one and run anomaly check on each
     let inserted  = 0
     let anomalies = 0
-    const insertedTxns = []
+    const insertedTxns      = []
+    const budgetAlertedCats = new Set() // ← track which categories already alerted
 
     for (const txn of transactions) {
       const amountInNPR = await convertToNPR(txn.amount, txn.currency)
@@ -145,22 +136,18 @@ const importCSV = async (req, res) => {
           (user_id, category_id, title, amount, type, currency, amount_in_npr, date, note, is_recurring)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, false)
          RETURNING *`,
-        [
-          req.userId, categoryId, txn.title, txn.amount, txn.type,
-          txn.currency, amountInNPR, txn.date, txn.note
-        ]
+        [req.userId, categoryId, txn.title, txn.amount, txn.type,
+         txn.currency, amountInNPR, txn.date, txn.note]
       )
 
       const savedTxn = result.rows[0]
       inserted++
 
-      // Run anomaly check on this transaction
-      await runAnomalyCheck(savedTxn, req.userId)
-
+      // Pass the alerted set so budget email only fires once per category
+      await runAnomalyCheck(savedTxn, req.userId, budgetAlertedCats)
       insertedTxns.push(savedTxn)
     }
 
-    // Count how many anomalies were found
     if (insertedTxns.length > 0) {
       const anomalyCount = await pool.query(
         `SELECT COUNT(*) FROM anomaly_logs
@@ -171,7 +158,6 @@ const importCSV = async (req, res) => {
       anomalies = parseInt(anomalyCount.rows[0].count || 0)
     }
 
-    // Clean up uploaded file
     fs.unlinkSync(req.file.path)
 
     res.json({
@@ -180,7 +166,7 @@ const importCSV = async (req, res) => {
       inserted,
       anomalies,
       anomalyMessage: anomalies > 0
-        ? `${anomalies} unusual transaction${anomalies > 1 ? 's' : ''} detected! Check your email and Insights page.`
+        ? `${anomalies} unusual transaction${anomalies > 1 ? 's' : ''} detected! Check your Insights page.`
         : null
     })
 
